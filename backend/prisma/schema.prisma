@@ -1,0 +1,174 @@
+// Database schema for the Multimodal AI Chatbot.
+// Run `npm run db:migrate` (from the project root) after changing this file.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Theme {
+  LIGHT
+  DARK
+  SYSTEM
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VOICE_TRANSCRIPT
+}
+
+enum MessageStatus {
+  COMPLETE
+  STREAMING
+  FAILED
+}
+
+enum FeedbackRating {
+  LIKE
+  DISLIKE
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(254)
+  fullName     String   @db.VarChar(100)
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  preferences    UserPreferences?
+  sessions       Session[]
+  resetTokens    PasswordResetToken[]
+  conversations  Conversation[]
+  attachments    Attachment[]
+  feedback       MessageFeedback[]
+
+  @@map("users")
+}
+
+model UserPreferences {
+  userId    String   @id @db.Uuid
+  theme     Theme    @default(SYSTEM)
+  // BCP-47 / ISO-639-1 hint for speech-to-text ("" = auto-detect)
+  voiceLanguage String @default("") @db.VarChar(10)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  // SHA-256 of the random session token kept in the HTTP-only cookie
+  tokenHash  String   @unique @db.Char(64)
+  expiresAt  DateTime
+  userAgent  String?  @db.VarChar(255)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  title     String   @default("New chat") @db.VarChar(120)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages Message[]
+
+  @@index([userId, updatedAt(sort: Desc)])
+  @@map("conversations")
+}
+
+model Message {
+  id             String        @id @default(uuid()) @db.Uuid
+  conversationId String        @db.Uuid
+  role           MessageRole
+  messageType    MessageType   @default(TEXT)
+  content        String        @db.Text
+  status         MessageStatus @default(COMPLETE)
+  errorMessage   String?       @db.VarChar(500)
+  model          String?       @db.VarChar(100)
+  // 0-based order inside the conversation
+  position       Int
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  attachments  Attachment[]
+  feedback     MessageFeedback[]
+
+  @@unique([conversationId, position])
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model Attachment {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  messageId    String?  @db.Uuid
+  // Private object key ("local" folder or S3); never a public URL
+  storageKey   String   @unique @db.VarChar(300)
+  mimeType     String   @db.VarChar(50)
+  sizeBytes    Int
+  width        Int
+  height       Int
+  originalName String   @db.VarChar(255)
+  createdAt    DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([messageId])
+  @@map("attachments")
+}
+
+model MessageFeedback {
+  id        String         @id @default(uuid()) @db.Uuid
+  messageId String         @db.Uuid
+  userId    String         @db.Uuid
+  rating    FeedbackRating
+  comment   String?        @db.VarChar(1000)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@map("message_feedback")
+}
