@@ -18,7 +18,7 @@ export const userApi = {
   changePassword: (body: { currentPassword: string; newPassword: string; confirmPassword: string }) =>
     api<{ message: string }>('/api/users/me/password', { method: 'PATCH', json: body }),
   updatePreferences: (body: Partial<Preferences>) =>
-    api<{ preferences: Preferences }>('/api/users/me/preferences', { method: 'PATCH', json: body }),
+    api<{ preferences: Preferences; deletedConversations?: number }>('/api/users/me/preferences', { method: 'PATCH', json: body }),
   deleteAccount: (password: string) => api<{ message: string }>('/api/users/me', { method: 'DELETE', json: { password } }),
 };
 

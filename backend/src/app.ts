@@ -19,6 +19,7 @@ export function createApp() {
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'same-site' } }));
   const origins = env.FRONTEND_URL.split(',').map((o) => o.trim().replace(/\/$/, ''));
   app.use(cors({ origin: origins, credentials: true }));
+  app.use('/api/ai/temporary-chat', express.json({ limit: '6mb' }));
   app.use(express.json({ limit: '256kb' }));
   app.use(cookieParser());
 

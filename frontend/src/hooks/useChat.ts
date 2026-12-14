@@ -24,14 +24,16 @@ function localMessage(partial: Partial<Message> & Pick<Message, 'role' | 'conten
 }
 
 interface MetaEvent {
-  conversation: ConversationSummary;
-  isNewConversation: boolean;
-  userMessage: Message | null;
+  temporary?: boolean;
+  tempImages?: string[];
+  conversation?: ConversationSummary;
+  isNewConversation?: boolean;
+  userMessage?: Message | null;
   assistantMessageId: string;
 }
 
-/** All chat logic for one conversation: loading, streaming, edit, regenerate, stop. */
-export function useChat(routeId?: string) {
+/** All chat logic for one conversation (or ephemeral temporary chat): loading, streaming, edit, regenerate, stop. */
+export function useChat(routeId?: string, temporary = false) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -44,17 +46,17 @@ export function useChat(routeId?: string) {
   const query = useQuery({
     queryKey: ['conversation', routeId],
     queryFn: () => conversationApi.get(routeId!),
-    enabled: !!routeId && createdId !== routeId,
+    enabled: !!routeId && !temporary && createdId !== routeId,
     retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 2,
   });
 
-  // Switching conversation stops any stream that belongs to another conversation.
+  // Switching conversation or toggling temporary mode resets active view and stops unrelated streams.
   useEffect(() => {
-    if (routeId !== createdId && abortRef.current) abortRef.current.abort();
+    if ((routeId !== createdId || temporary) && abortRef.current) abortRef.current.abort();
     setError(null);
     if (!routeId) setMessages([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeId]);
+  }, [routeId, temporary]);
 
   useEffect(() => {
     if (routeId && createdId !== routeId && query.data && !streaming) setMessages(query.data.messages);
@@ -99,17 +101,29 @@ export function useChat(routeId?: string) {
         await readSSE(res, (event, raw) => {
           if (event === 'meta') {
             const d = raw as MetaEvent;
-            convId = d.conversation.id;
+            if (d.temporary) {
+              const prevId = assistantId;
+              assistantId = d.assistantMessageId;
+              setMessages((ms) =>
+                ms.map((m) => {
+                  if (userTemp && m.id === userTemp && d.tempImages?.length) return { ...m, tempImages: d.tempImages };
+                  if (m.id === prevId) return { ...m, id: d.assistantMessageId };
+                  return m;
+                }),
+              );
+              return;
+            }
+            convId = d.conversation!.id;
             if (d.isNewConversation) {
-              setCreatedId(d.conversation.id);
-              navigate(`/chat/${d.conversation.id}`, { replace: !!routeId });
+              setCreatedId(d.conversation!.id);
+              navigate(`/chat/${d.conversation!.id}`, { replace: !!routeId });
             }
             const prevId = assistantId;
             assistantId = d.assistantMessageId;
             setMessages((ms) =>
               ms.map((m) => {
                 if (userTemp && m.id === userTemp && d.userMessage) return { ...d.userMessage, localPreviews: m.localPreviews };
-                if (m.id === prevId) return { ...m, id: d.assistantMessageId, conversationId: d.conversation.id };
+                if (m.id === prevId) return { ...m, id: d.assistantMessageId, conversationId: d.conversation!.id };
                 return m;
               }),
             );
@@ -141,12 +155,14 @@ export function useChat(routeId?: string) {
         setStreaming(false);
         abortRef.current = null;
         setCreatedId(null);
-        void qc.invalidateQueries({ queryKey: ['conversations'] });
-        if (convId) void qc.invalidateQueries({ queryKey: ['conversation', convId] });
+        if (!temporary) {
+          void qc.invalidateQueries({ queryKey: ['conversations'] });
+          if (convId) void qc.invalidateQueries({ queryKey: ['conversation', convId] });
+        }
       }
       return true;
     },
-    [routeId, navigate, qc],
+    [routeId, temporary, navigate, qc],
   );
 
   const send = useCallback(
@@ -158,6 +174,34 @@ export function useChat(routeId?: string) {
         messageType: hasImages ? 'IMAGE' : input.messageType,
         localPreviews: input.images.map((f) => URL.createObjectURL(f)),
       });
+
+      if (temporary && !routeId) {
+        const history = messages
+          .filter((m) => m.status === 'COMPLETE')
+          .map((m) => ({
+            role: (m.role === 'USER' ? 'user' : 'assistant') as 'user' | 'assistant',
+            text: m.messageType === 'VOICE_TRANSCRIPT' && m.role === 'USER' ? `(voice message) ${m.content}` : m.content,
+            ...(m.tempImages?.length ? { images: m.tempImages } : {}),
+          }));
+        if (hasImages) {
+          const form = new FormData();
+          form.append('history', JSON.stringify(history));
+          form.append('question', input.content);
+          form.append('messageType', input.messageType === 'VOICE_TRANSCRIPT' ? 'VOICE_TRANSCRIPT' : 'TEXT');
+          input.images.forEach((f) => form.append('images', f, f.name));
+          return runStream('/api/ai/temporary-image-question', { method: 'POST', body: form }, optimistic, input.onStarted);
+        }
+        return runStream(
+          '/api/ai/temporary-chat',
+          {
+            method: 'POST',
+            body: JSON.stringify({ history, content: input.content, messageType: input.messageType }),
+          },
+          optimistic,
+          input.onStarted,
+        );
+      }
+
       if (hasImages) {
         const form = new FormData();
         if (routeId) form.append('conversationId', routeId);
@@ -180,7 +224,7 @@ export function useChat(routeId?: string) {
         input.onStarted,
       );
     },
-    [routeId, runStream],
+    [routeId, temporary, messages, runStream],
   );
 
   const edit = useCallback(

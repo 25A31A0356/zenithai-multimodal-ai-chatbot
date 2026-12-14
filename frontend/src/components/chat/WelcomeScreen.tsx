@@ -9,16 +9,39 @@ export const SUGGESTED_PROMPTS = [
   { icon: Lightbulb, title: 'Generate ideas and suggestions', prompt: 'Generate ideas and suggestions for ' },
 ];
 
-export function WelcomeScreen({ name, onPick }: { name?: string; onPick: (prompt: string, needsImage: boolean) => void }) {
+export function WelcomeScreen({
+  name,
+  temporary = false,
+  onPick,
+}: {
+  name?: string;
+  temporary?: boolean;
+  onPick: (prompt: string, needsImage: boolean) => void;
+}) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pt-10 text-center sm:pt-16">
       <LogoMark className="size-14 rounded-2xl [&_svg]:size-7" />
-      {name && <p className="mt-6 text-sm font-medium text-muted-foreground">Hi {name.split(' ')[0]} 👋</p>}
+      {name && !temporary && <p className="mt-6 text-sm font-medium text-muted-foreground">Hi {name.split(' ')[0]} 👋</p>}
+      {temporary && (
+        <span className="mt-6 inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+          Temporary chat · Nothing saved to history or database
+        </span>
+      )}
       <h1 className="mt-2 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-        Hello! I&apos;m your <span className="brand-text">AI Assistant</span>.
+        {temporary ? (
+          <>
+            Private <span className="brand-text">Temporary Chat</span>
+          </>
+        ) : (
+          <>
+            Hello! I&apos;m your <span className="brand-text">AI Assistant</span>.
+          </>
+        )}
       </h1>
       <p className="mt-3 max-w-xl text-balance text-muted-foreground">
-        Ask me anything, upload an image, or use your voice to start a conversation.
+        {temporary
+          ? 'Messages and uploaded images stay in memory for this session only and are never written to PostgreSQL or disk.'
+          : 'Ask me anything, upload an image, or use your voice to start a conversation.'}
       </p>
       <div className="mt-8 grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {SUGGESTED_PROMPTS.map(({ icon: Icon, title, prompt, needsImage }) => (

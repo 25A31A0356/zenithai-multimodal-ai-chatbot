@@ -2,7 +2,7 @@
   "name": "multimodal-ai-chatbot",
   "version": "1.0.0",
   "private": true,
-  "description": "Multimodal conversational AI chatbot: text chat, image understanding, voice-to-text and persistent history.",
+  "description": "Zenith AI: Multimodal AI chatbot with streaming text, image understanding, voice-to-text, Brotli + AES-256-GCM envelope encryption, and storage optimization.",
   "workspaces": [
     "backend",
     "frontend"

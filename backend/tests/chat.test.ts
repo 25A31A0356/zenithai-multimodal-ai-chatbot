@@ -103,7 +103,10 @@ describe('text chat (streaming)', () => {
     const edit = await agent.post('/api/ai/chat').set('X-CSRF-Token', csrf).send({ conversationId: convId, content: 'first (edited)', editMessageId: userMsgId });
     expect(edit.status).toBe(200);
     const msgs = await prisma.message.findMany({ where: { conversationId: convId }, orderBy: { position: 'asc' } });
-    expect(msgs.map((m) => m.content)).toEqual(['first (edited)', 'A1']);
+    expect(msgs).toHaveLength(2);
+    expect(Buffer.from(msgs[0].contentEncrypted).toString('utf8')).not.toContain('first (edited)');
+    const convAfter = await agent.get(`/api/conversations/${convId}`).expect(200);
+    expect(convAfter.body.messages.map((m: { content: string }) => m.content)).toEqual(['first (edited)', 'A1']);
     expect(ai.calls.at(-1)!.map((t) => t.text)).toEqual(['first (edited)']);
   });
 
@@ -186,15 +189,20 @@ describe('images', () => {
     await owner.agent.post('/api/ai/chat').set('X-CSRF-Token', owner.csrf).send({ conversationId: meta.conversation.id, content: 'Which is bluer?' }).expect(200);
     expect(ai.calls[1][0].images).toHaveLength(2);
 
-    // Image files are private
+    // Image files are private and normalized to encrypted WebP
     const url = meta.userMessage.attachments[0].url as string;
     const img = await owner.agent.get(url).expect(200);
-    expect(img.headers['content-type']).toBe('image/png');
+    expect(img.headers['content-type']).toBe('image/webp');
     expect(img.headers['cache-control']).toMatch(/private/);
     const stranger = await signedInClient();
     expect((await stranger.agent.get(url)).status).toBe(404);
     const att = await prisma.attachment.findFirstOrThrow({ where: { id: meta.userMessage.attachments[0].id } });
-    expect(fs.existsSync(path.join(storageRoot(), att.storageKey))).toBe(true);
+    const storedPath = path.join(storageRoot(), att.storageKey);
+    expect(fs.existsSync(storedPath)).toBe(true);
+    const rawOnDisk = fs.readFileSync(storedPath);
+    // Stored bytes are AES-256-GCM sealed, not a raw PNG or RIFF/WEBP header.
+    expect(rawOnDisk.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(false);
+    expect(rawOnDisk.subarray(0, 4).toString('ascii')).not.toBe('RIFF');
   });
 });
 

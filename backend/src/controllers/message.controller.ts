@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { parse } from '../middleware/validate';
@@ -6,51 +7,75 @@ import {
   completeAssistantReply,
   createUserMessage,
   getOwnedConversation,
-  getOwnedMessage,
-  messageInclude,
+  loadConversationMessages,
   prepareRegenerate,
   serializeMessage,
   streamAssistantReply,
+  updateArchivedMessageFeedback,
 } from '../services/chat.service';
+import { encryptFeedbackComment, getUserDek } from '../services/vault.service';
 import { badRequest } from '../utils/errors';
 import { feedbackSchema, idParam, sendMessageSchema } from '../validators/chat.validators';
 
 export async function list(req: Request, res: Response) {
   const { id } = parse(idParam, req.params);
-  await getOwnedConversation(req.user!.id, id);
-  const messages = await prisma.message.findMany({
-    where: { conversationId: id },
-    orderBy: { position: 'asc' },
-    include: messageInclude,
-  });
-  res.json({ messages: messages.map((m) => serializeMessage(m, req.user!.id)) });
+  const userId = req.user!.id;
+  await getOwnedConversation(userId, id);
+  const dek = await getUserDek(userId);
+  const messages = await loadConversationMessages(userId, id, dek);
+  res.json({ messages });
 }
 
 /** Non-streaming send: saves the user message and returns the full AI reply as JSON. */
 export async function send(req: Request, res: Response) {
   const { id } = parse(idParam, req.params);
   const body = parse(sendMessageSchema, req.body);
-  await getOwnedConversation(req.user!.id, id);
+  const userId = req.user!.id;
+  await getOwnedConversation(userId, id);
   const ai = getAI(); // throws AI_NOT_CONFIGURED before anything is saved
-  const userMessage = await createUserMessage(id, body.content, body.messageType);
-  const assistantMessage = await completeAssistantReply(req.user!.id, id, ai);
-  res.status(201).json({ userMessage: serializeMessage(userMessage, req.user!.id), assistantMessage });
+  const dek = await getUserDek(userId);
+  const userMessage = await createUserMessage(userId, id, body.content, body.messageType);
+  const assistantMessage = await completeAssistantReply(userId, id, ai);
+  res.status(201).json({ userMessage: serializeMessage(userMessage, userId, dek), assistantMessage });
 }
 
 export async function feedback(req: Request, res: Response) {
   const { id } = parse(idParam, req.params);
   const { rating, comment } = parse(feedbackSchema, req.body);
-  const msg = await getOwnedMessage(req.user!.id, id);
+  const userId = req.user!.id;
+  const msg = await prisma.message.findFirst({ where: { id, conversation: { userId } } });
+  if (!msg) {
+    await updateArchivedMessageFeedback(userId, id, rating, comment);
+    res.json({ messageId: id, feedback: rating });
+    return;
+  }
   if (msg.role !== 'ASSISTANT') throw badRequest('Feedback can only be given on assistant messages.');
-  const key = { messageId_userId: { messageId: id, userId: req.user!.id } };
+  const key = { messageId_userId: { messageId: id, userId } };
   if (rating === null) {
-    await prisma.messageFeedback.deleteMany({ where: { messageId: id, userId: req.user!.id } });
+    await prisma.messageFeedback.deleteMany({ where: { messageId: id, userId } });
   } else {
-    await prisma.messageFeedback.upsert({
-      where: key,
-      create: { messageId: id, userId: req.user!.id, rating, comment },
-      update: { rating, comment },
-    });
+    const dek = comment !== undefined ? await getUserDek(userId) : null;
+    const existing = await prisma.messageFeedback.findUnique({ where: key, select: { id: true } });
+    if (existing) {
+      await prisma.messageFeedback.update({
+        where: key,
+        data: {
+          rating,
+          ...(comment !== undefined ? { commentEncrypted: encryptFeedbackComment(existing.id, userId, dek!, comment) } : {}),
+        },
+      });
+    } else {
+      const fbId = crypto.randomUUID();
+      await prisma.messageFeedback.create({
+        data: {
+          id: fbId,
+          messageId: id,
+          userId,
+          rating,
+          commentEncrypted: comment !== undefined ? encryptFeedbackComment(fbId, userId, dek!, comment) : null,
+        },
+      });
+    }
   }
   res.json({ messageId: id, feedback: rating });
 }
@@ -58,7 +83,6 @@ export async function feedback(req: Request, res: Response) {
 /** Streams a new answer for an assistant message (also used for "Retry" on failures). */
 export async function regenerate(req: Request, res: Response) {
   const { id } = parse(idParam, req.params);
-  await getOwnedMessage(req.user!.id, id);
   const ai = getAI();
   const conversationId = await prepareRegenerate(req.user!.id, id);
   await streamAssistantReply(req, res, ai, { userId: req.user!.id, conversationId, isNewConversation: false });

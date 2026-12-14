@@ -1,232 +1,235 @@
 # Zenith AI — Multimodal AI Chatbot
 
-A full-stack AI assistant you can **chat with**, **show images to**, and **talk to**. Every conversation is saved, so you can come back to it later.
-
-- 💬 **Text chat**: multi-turn conversations, answers streamed live, Markdown with tables, lists, links and highlighted code (with a copy button)
-- 🖼️ **Images**: attach, drag & drop or paste JPG / PNG / WEBP images, then ask questions about them (several images at once, and follow-up questions keep them in context)
-- 🎤 **Voice to text**: record with the mic button. The transcript lands in the input box so you can edit it first. It is **never sent automatically**.
-- 🗂️ **History**: search, rename and delete conversations; they load page by page and survive a refresh
-- 👍 **Message actions**: copy, regenerate, retry, like/dislike (saved), edit & resubmit
-- ⚙️ **Settings**: name, password, light/dark/system theme (saved to your account), voice language, clear history, delete account
-- 🔐 **Security**: bcrypt password hashing, HTTP-only cookie sessions, CSRF protection, rate limiting, Zod validation, private image storage, XSS-safe Markdown
-
-**Tech:** React + TypeScript + Vite + Tailwind + shadcn/ui · Node + Express + TypeScript · PostgreSQL + Prisma · OpenAI API or Groq (free)
+A full-stack, privacy-first multimodal AI assistant supporting **streaming text chat**, **multi-image vision analysis**, **voice-to-text transcription**, and **encrypted, storage-optimized conversation history**.
 
 ---
 
-## 1. What you need first
+## Key Features
 
-| Tool | Version | Check with |
+- **Streaming Text Chat**: Multi-turn conversations streamed over Server-Sent Events (SSE) with XSS-safe Markdown (`react-markdown`, `remark-gfm`), syntax-highlighted code blocks (`highlight.js` + one-click copy), auto-generated titles, edit & resubmit, regenerate/retry, and like/dislike feedback.
+- **Multi-Image Vision Q&A**: Attach, drag & drop, or paste up to `4` images (`JPG`, `PNG`, `WEBP`, max `10 MB` / `8000×8000 px` each) and ask follow-up questions with visual context retained across turns.
+- **Voice-to-Text Input**: Record microphone audio in the browser (`MediaRecorder`, up to `300s`, 14 language options or auto-detect). Audio is validated by container signature and transcribed into the input box for review before sending—never auto-sent.
+- **Temporary (Incognito) Chat Mode**: Optional **Temporary** toggle keeps text and image turns in memory only, writing **zero** rows to PostgreSQL and **zero** files to storage.
+- **Conversation Management**: Search across encrypted titles and messages, cursor-paginated sidebar history, rename, delete, and clear all history.
+- **Server-Side Envelope Encryption & Storage Optimization**:
+  - **Zero Plaintext Chat Storage**: Titles, message content, error messages, rolling summaries, attachment filenames, and feedback comments are **Brotli-compressed** and **AES-256-GCM encrypted** into PostgreSQL `BYTEA` using per-user 256-bit Data Encryption Keys (`User.encryptedDek`) wrapped by `CHAT_MASTER_KEY` and bound via Additional Authenticated Data (AAD).
+  - **Encrypted, Deduplicated WebP Media**: Uploaded images are decoded with `sharp` (stripping EXIF/GPS metadata), normalized to WebP (`2048×2048`), deduplicated per user via SHA-256 (`contentHash`), encrypted with AES-256-GCM before local/S3 storage, and deleted only when the last reference is removed.
+  - **Cold Conversation Chunking & Rolling Summaries**: Conversations keep the newest `20` messages hot in PostgreSQL while older turns archive in encrypted Brotli chunks (`ConversationChunk`), paired with encrypted rolling summaries for long-context memory.
+  - **Auto-Retention TTL & Cleanup**: Users can configure automatic expiry (`Keep forever`, `7`, `30`, or `90` days) in Settings, alongside scheduled cleanup of expired sessions, used/expired reset tokens, and orphaned uploads.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, TypeScript, Vite 7, Tailwind CSS 4, Radix UI, TanStack React Query, React Router 7, `react-markdown`, `highlight.js`, Sonner |
+| **Backend** | Node.js (≥ 20), Express 5, TypeScript, Zod 4, Multer 2, `sharp`, `bcryptjs`, `helmet`, `express-rate-limit`, `nodemailer`, Node `crypto` & `zlib` |
+| **Database & Storage** | PostgreSQL (≥ 14), Prisma ORM 6, private local disk (`backend/storage/`) or AWS S3 (`@aws-sdk/client-s3`) |
+| **AI Providers** | OpenAI SDK 6 — OpenAI Responses API (`gpt-6-luna` / `gpt-transcribe`) or Groq Chat Completions (`qwen/qwen3.8-27b` / `whisper-large-v3-turbo`) |
+| **Testing** | Vitest 3, Supertest 7, React Testing Library, `jsdom` |
+
+---
+
+## Database Entities (`backend/prisma/schema.prisma`)
+
+1. `users` — accounts, `bcrypt` (12 rounds) password hashes, wrapped `encryptedDek` (`BYTEA`)
+2. `user_preferences` — `theme` (`LIGHT | DARK | SYSTEM`), `voiceLanguage`, `retentionDays` (`null | 7 | 30 | 90`)
+3. `sessions` — SHA-256 hashes of HTTP-only session cookies, expiration, user-agent
+4. `password_reset_tokens` — single-use SHA-256 reset tokens (30-minute TTL)
+5. `conversations` — `titleEncrypted`, `summaryEncrypted`, `summarizedUntilPos`, indexed on `(userId, updatedAt DESC, id DESC)`
+6. `conversation_chunks` — cold-storage pointers (`startPos`, `endPos`, `messageCount`, `storageKey`) for archived Brotli + AES-256-GCM message blocks
+7. `messages` — active hot messages (`role`, `messageType`, `contentEncrypted`, `status`, `errorEncrypted`, `model`, `position`)
+8. `attachments` — image metadata (`mimeType`, `width`, `height`, `sizeBytes`, `contentHash`, `originalNameEncrypted`, `storageKey`) linked to `Message` or `ConversationChunk`
+9. `message_feedback` — `LIKE | DISLIKE` ratings and optional `commentEncrypted`
+
+---
+
+## Local Setup
+
+### Prerequisites
+
+| Tool | Version | Notes |
 |---|---|---|
-| [Node.js](https://nodejs.org) | 20 or newer | `node -v` |
-| [PostgreSQL](https://www.postgresql.org/download/) | 14 or newer | SQL Shell (psql) is installed with it |
-| An AI key: **Groq (free, no card)** or OpenAI (paid) | — | https://console.groq.com/keys or https://platform.openai.com/api-keys |
+| [Node.js](https://nodejs.org) | 20+ | `node -v` |
+| [PostgreSQL](https://www.postgresql.org/download/) | 14+ | Needs `CREATEDB` for Prisma shadow DB & test DB |
+| AI API Key | Optional to boot | [Groq](https://console.groq.com/keys) (free tier) or [OpenAI](https://platform.openai.com/api-keys). Without one, the app starts cleanly and returns `"AI is not configured"` on AI requests. |
 
-> The app starts **without** an AI key, but sending messages, asking about images and voice input will show
-> **"AI is not configured"** until you add one. The app never makes up fake answers.
+### 1. Clone the repository
+```powershell
+git clone https://github.com/25A31A0356/zenithai-multimodal-ai-chatbot.git
+cd zenithai-multimodal-ai-chatbot
+```
 
-## 2. Install and run (step by step, Windows / macOS / Linux)
-
-### Step 1: unzip and open the folder
-Open a terminal (in VS Code: **Terminal → New Terminal**) inside the `multimodal-ai-chatbot` folder.
-
-### Step 2: create the database (one time only)
-Open **SQL Shell (psql)** from the Start menu, press Enter on every question, type the password of the `postgres` user you chose when installing PostgreSQL, then paste:
-
+### 2. Create the PostgreSQL user and database (one time)
+In `psql`:
 ```sql
 CREATE USER chatbot WITH PASSWORD 'chatbot' CREATEDB;
 CREATE DATABASE chatbot OWNER chatbot;
 ```
 
-(`CREATEDB` lets Prisma create a temporary "shadow" database during migrations and lets the tests create their own test database.)
-
-### Step 3: create your `.env` file
+### 3. Configure `.env`
 ```powershell
-copy .env.example .env
+copy .env.example .env   # macOS/Linux: cp .env.example .env
 ```
-(on macOS/Linux: `cp .env.example .env`)
-
-Open `.env` and change:
-1. **`SESSION_SECRET`**: any long random text. You can generate one with:
+Update `.env`:
+1. **`SESSION_SECRET`**: generate a random secret:
    ```powershell
    node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
    ```
-2. **An AI key** (you need one of these):
-   - **Free:** create a key at https://console.groq.com/keys and paste it after `GROQ_API_KEY=` (starts with `gsk_`).
-   - **Paid:** paste an OpenAI key after `OPENAI_API_KEY=` (starts with `sk-`).
-   - If both are set, OpenAI is used. Force one with `AI_PROVIDER=groq` or `AI_PROVIDER=openai`.
-3. If you used a different database user, password or name, fix `DATABASE_URL` and `TEST_DATABASE_URL`.
+2. **`CHAT_MASTER_KEY`**: generate a 32-byte hex master key (64 hex chars) for envelope encryption:
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+3. **AI key**: set either `GROQ_API_KEY` or `OPENAI_API_KEY` (if both are set, OpenAI is selected when `AI_PROVIDER=auto`).
 
-> ⚠️ Never share your `.env` file or put it on GitHub. It is already listed in `.gitignore`.
-> When you zip the project for a friend, delete `.env`, `node_modules` and `backend/storage` first.
+> Never commit or share `.env`; it is listed in `.gitignore`.
 
-### Step 4: install everything
+### 4. Install, migrate, and run
 ```powershell
 npm install
-```
-
-### Step 5: create the database tables
-```powershell
 npm run db:migrate
-```
-
-### Step 6: start the app
-```powershell
 npm run dev
 ```
-Open **http://localhost:5273** in your browser, click **Get Started** and create an account.
+- **Frontend**: http://localhost:5273
+- **Backend API**: http://localhost:4500 (proxied via `/api` in Vite dev server)
 
-- Frontend (React): http://localhost:5273
-- Backend (API): http://localhost:4500 (the frontend forwards `/api` calls to it)
+If `SMTP_HOST` is blank in development, password reset links are printed in the backend terminal (`[email:console] Reset link:`).
 
-Stop the app with **Ctrl + C** in the terminal.
+---
 
-### Forgot-password emails in development
-If `SMTP_HOST` is empty, the reset link is **printed in the terminal** where `npm run dev` runs (look for `[email:console] Reset link:`). Open that link in your browser. To send real emails, fill the `SMTP_*` values in `.env` (any SMTP provider, such as Gmail with an app password, Brevo or Resend SMTP).
+## Useful Commands
 
-## 3. Useful commands
-
-| Command | What it does |
+| Command | Purpose |
 |---|---|
-| `npm run dev` | Start backend + frontend with auto-reload |
-| `npm run db:migrate` | Apply database migrations (and create new ones after editing `backend/prisma/schema.prisma`) |
-| `npm run db:studio` | Open Prisma Studio to browse the database |
-| `npm test` | Run backend tests (uses a separate `chatbot_test` database) and frontend tests |
-| `npm run typecheck` | TypeScript checks for both apps |
-| `npm run build` | Production build of both apps |
+| `npm run dev` | Run backend + frontend with hot reload |
+| `npm run db:migrate` | Apply/create Prisma migrations |
+| `npm run db:deploy` | Apply migrations in production |
+| `npm run db:studio` | Open Prisma Studio |
+| `npm test` | Run backend tests (against `TEST_DATABASE_URL`) and frontend tests |
+| `npm run typecheck` | TypeScript checks for both workspaces |
+| `npm run build` | Build backend and frontend (`dist/`) |
 
-## 4. Configuration (`.env`)
+---
 
-| Variable | Default | Meaning |
+## Configuration (`.env`)
+
+| Variable | Default | Description |
 |---|---|---|
-| `AI_PROVIDER` | `auto` | `auto` uses OpenAI if `OPENAI_API_KEY` is set, otherwise Groq if `GROQ_API_KEY` is set. Or set `openai` / `groq`. |
-| `GROQ_API_KEY` | *(empty)* | Free Groq key (https://console.groq.com/keys). Groq is used through its OpenAI-compatible Chat Completions API. Free-tier limits apply (requests per minute/day). |
-| `GROQ_CHAT_MODEL` | `qwen/qwen3.8-27b` | Must be a **vision** model for image questions (the `gpt-oss` models on Groq are text-only). |
-| `GROQ_TRANSCRIBE_MODEL` | `whisper-large-v3-turbo` | Whisper speech-to-text on Groq (`whisper-large-v3` is a bit more accurate, slower). |
-| `OPENAI_API_KEY` | *(empty)* | Your OpenAI key (paid). |
-| `OPENAI_CHAT_MODEL` | `gpt-6-luna` | Vision-capable chat model (used through the OpenAI **Responses API** with streaming). Set `gpt-6.2-sol` or `gpt-6.2-astra` for stronger answers. |
-| `OPENAI_TRANSCRIBE_MODEL` | `gpt-transcribe` | Speech-to-text model (`whisper-1` and `gpt-4o-*-transcribe` still work until OpenAI shuts them down on 2027-02-26). |
-| `OPENAI_BASE_URL` | *(empty)* | Optional OpenAI-compatible endpoint (for example a proxy or Azure-style gateway). |
-| `AI_TIMEOUT_MS` | `90000` | Abort an AI request after this many milliseconds. |
-| `AI_CONTEXT_MESSAGES` / `AI_CONTEXT_IMAGES` | `30` / `4` | How much history and how many recent images are sent as context. |
-| `MAX_IMAGE_MB` / `MAX_IMAGE_DIMENSION` / `MAX_IMAGES_PER_MESSAGE` | `10` / `8000` / `4` | Upload limits. |
-| `STORAGE_DRIVER` | `local` | `local` = private folder `backend/storage/`; `s3` = private S3 bucket (`S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). |
-| `COOKIE_SAMESITE` | `lax` | Use `none` only if frontend and backend are on different domains (HTTPS required). |
+| `SESSION_SECRET` | *(required)* | Signing secret (`>= 16` chars) |
+| `CHAT_MASTER_KEY` | *(HKDF-derived if empty)* | 64 hex chars (32 bytes) used to wrap per-user DEKs |
+| `AI_PROVIDER` | `auto` | `auto`, `openai`, or `groq` |
+| `GROQ_API_KEY` / `GROQ_CHAT_MODEL` / `GROQ_TRANSCRIBE_MODEL` | `qwen/qwen3.8-27b` / `whisper-large-v3-turbo` | Groq API key & vision/speech models |
+| `OPENAI_API_KEY` / `OPENAI_CHAT_MODEL` / `OPENAI_TRANSCRIBE_MODEL` | `gpt-6-luna` / `gpt-transcribe` | OpenAI API key & vision/speech models |
+| `OPENAI_BASE_URL` | *(empty)* | Optional OpenAI-compatible base URL |
+| `AI_TIMEOUT_MS` / `AI_MAX_OUTPUT_TOKENS` | `90000` / `2048` | AI request timeout and output token cap |
+| `AI_CONTEXT_MESSAGES` / `AI_CONTEXT_IMAGES` | `30` / `4` | Recent messages & images sent as context |
+| `CHAT_HOT_MESSAGES` / `CHAT_CHUNK_SIZE` | `20` / `20` | Hot message threshold & cold chunk batch size |
+| `MAX_IMAGE_MB` / `MAX_IMAGE_DIMENSION` / `MAX_IMAGES_PER_MESSAGE` | `10` / `8000` / `4` | Upload size, pixel dimension, and per-message limits |
+| `IMAGE_MAX_STORED_PX` / `IMAGE_WEBP_QUALITY` | `2048` / `82` | Stored WebP resize cap and compression quality |
+| `MAX_AUDIO_MB` | `25` | Max voice upload size |
+| `STORAGE_DRIVER` | `local` | `local` (`backend/storage/`) or `s3` (`S3_BUCKET`, `S3_REGION`, AWS keys) |
+| `COOKIE_SAMESITE` | `lax` | Set `none` only for cross-domain HTTPS setups |
 
-Model names change over time. Check https://developers.openai.com/api/docs/models and update the two model variables if needed (models were picked from that page in December 2026).
+---
 
-## 5. Project structure
+## Project Structure
 
 ```
-multimodal-ai-chatbot/
-├── .env.example            ← copy to .env
+zenithai-multimodal-ai-chatbot/
+├── .env.example
+├── package.json
 ├── backend/
-│   ├── prisma/schema.prisma   ← database tables
-│   ├── prisma/migrations/     ← SQL migrations
+│   ├── prisma/
+│   │   ├── schema.prisma
+│   │   └── migrations/
+│   ├── scripts/
+│   │   ├── prepare-test-db.mjs
+│   │   └── encrypt-existing-chats.mjs
 │   ├── src/
-│   │   ├── config/        env (validated with Zod), Prisma client
-│   │   ├── controllers/   request handlers (auth, conversations, messages, ai, users, attachments)
-│   │   ├── middleware/    auth, CSRF, rate limits, uploads, errors
-│   │   ├── routes/        all REST routes
-│   │   ├── services/      OpenAI, chat/streaming, images, audio, storage, email, auth
-│   │   ├── validators/    Zod schemas
-│   │   ├── utils/  types/
-│   │   ├── app.ts         Express app
-│   │   └── server.ts      starts the server
-│   └── tests/             API tests (Vitest + Supertest)
+│   │   ├── config/        env validation (Zod), Prisma client
+│   │   ├── controllers/   ai, attachment, auth, conversation, message, user
+│   │   ├── middleware/    auth, CSRF, rate limits, multer uploads, error handler
+│   │   ├── routes/        REST & SSE route definitions
+│   │   ├── services/      ai, audio, auth, chat, email, image, maintenance, storage, vault
+│   │   ├── validators/    Zod request schemas
+│   │   ├── utils/         crypto (Brotli + AES-256-GCM, SHA-256, HMAC), errors
+│   │   ├── app.ts         Express setup
+│   │   └── server.ts      startup & maintenance scheduler
+│   └── tests/             Vitest + Supertest integration & unit suites
 └── frontend/
     └── src/
-        ├── components/    UI (shadcn-style components in components/ui), chat, layout
-        ├── pages/         Landing, Login, Signup, Forgot/Reset password, Chat, Settings
-        ├── layouts/       auth split-screen layout, app layout with sidebar
-        ├── hooks/         useChat (streaming), useVoiceRecorder, …
-        ├── context/       auth + theme
-        ├── services/      API client (CSRF, SSE)
-        ├── utils/  types/
+        ├── components/    ui/, chat/ (Composer, Markdown, MessageBubble, WelcomeScreen), layout/ (Sidebar)
+        ├── pages/         Landing, Login, Signup, Forgot/Reset Password, Chat, Settings
+        ├── layouts/       AuthLayout, AppLayout
+        ├── hooks/         useChat (SSE + temporary mode), useVoiceRecorder, useDebounce
+        ├── context/       AuthContext, ThemeContext
+        ├── services/      API client (CSRF + SSE parser) & endpoint wrappers
+        └── test/          Vitest + React Testing Library specs
 ```
 
-## 6. API
+---
 
-Every endpoint except signup/login/forgot/reset checks the session cookie, and every resource is checked for ownership (another user's IDs return 404). All `POST`/`PATCH`/`DELETE` requests need the `X-CSRF-Token` header from `GET /api/auth/csrf`.
+## API Reference
+
+All state-changing requests (`POST`, `PATCH`, `DELETE`) require `X-CSRF-Token` from `GET /api/auth/csrf`. Protected routes require an HTTP-only session cookie and verify resource ownership (returning `404` for another user's IDs).
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/auth/csrf` | Get a CSRF token |
-| POST | `/api/auth/signup` · `/login` · `/logout` · `/forgot-password` · `/reset-password` | Authentication |
-| GET | `/api/auth/me` | Current user + preferences |
-| POST / GET | `/api/conversations` | Create / list (`?search=&cursor=&limit=`) |
-| GET / PATCH / DELETE | `/api/conversations/:id` | Open (with messages) / rename / delete |
-| DELETE | `/api/conversations` | Clear all history |
-| GET / POST | `/api/conversations/:id/messages` | List / send (non-streaming JSON reply) |
-| POST | `/api/messages/:id/feedback` | `{ rating: "LIKE" \| "DISLIKE" \| null }` |
-| POST | `/api/messages/:id/regenerate` | New answer (SSE stream), also used for Retry |
-| POST | `/api/ai/chat` | Text message → streamed answer (SSE). `editMessageId` = edit & resubmit |
-| POST | `/api/ai/image-question` | Multipart `images[]` + `question` → streamed answer (SSE) |
-| POST | `/api/ai/transcribe` | Multipart `audio` (+ `language`) → `{ text }` |
-| GET | `/api/ai/status` | Whether AI is configured + upload limits |
-| GET | `/api/attachments/:id` | Private image (owner only) |
-| PATCH | `/api/users/me` · `/me/password` · `/me/preferences` | Settings |
-| DELETE | `/api/users/me` | Delete account (password required; cascades data + files) |
+| `GET` | `/api/health` | Health check (`{ ok: true }`) |
+| `GET` | `/api/auth/csrf` | Issue CSRF token + cookie |
+| `POST` | `/api/auth/signup` · `/login` · `/logout` · `/forgot-password` · `/reset-password` | Authentication |
+| `GET` | `/api/auth/me` | Current user + preferences (`theme`, `voiceLanguage`, `retentionDays`) |
+| `POST` / `GET` | `/api/conversations` | Create / list (`?search=&cursor=&limit=`) |
+| `GET` / `PATCH` / `DELETE` | `/api/conversations/:id` | Load full history / rename / delete conversation & files |
+| `DELETE` | `/api/conversations` | Clear all history & files |
+| `GET` / `POST` | `/api/conversations/:id/messages` | List messages / send non-streaming JSON message |
+| `POST` | `/api/messages/:id/feedback` | Save `{ rating: "LIKE" \| "DISLIKE" \| null, comment? }` |
+| `POST` | `/api/messages/:id/regenerate` | Regenerate / retry assistant answer (SSE) |
+| `POST` | `/api/ai/chat` | Text message or `editMessageId` edit & resubmit (SSE) |
+| `POST` | `/api/ai/image-question` | Multipart `images[]` + `question` (SSE) |
+| `POST` | `/api/ai/temporary-chat` · `/temporary-image-question` | Ephemeral chat & images in memory only (SSE) |
+| `POST` | `/api/ai/transcribe` | Multipart `audio` + `language` → `{ text }` |
+| `GET` | `/api/ai/status` | AI availability, active models, and upload limits |
+| `GET` | `/api/attachments/:id` | Decrypt and stream private image to owner |
+| `PATCH` | `/api/users/me` · `/me/password` · `/me/preferences` | Update profile, password, theme, voice language, retention TTL |
+| `DELETE` | `/api/users/me` | Password-verified account deletion (cascades rows, files, chunks, and evicts DEK) |
 
-**SSE events** (chat, image-question, regenerate): `meta` → many `delta` → `done` (or `error`) → optional `title`.
+**SSE events**: `meta` → `delta`* → `done` (or `error`) → optional `title` (plus `: ping` keep-alive every `15s`).
 
-## 7. Security notes
+---
 
-- Passwords hashed with **bcrypt** (12 rounds); strong-password rule on signup/reset/change.
-- Sessions are random tokens in an **HTTP-only, SameSite** cookie; only a SHA-256 hash is stored in the database. Logout, password reset and password change revoke sessions.
-- **CSRF**: signed double-submit token required on every state-changing request.
-- **Rate limits** on login/signup/reset (20 per 15 min), AI calls (20 per minute per user) and the whole API.
-- **Uploads**: images are decoded with `sharp` to check the real format, size and dimensions (the extension is not trusted). They are re-encoded, which also strips EXIF/GPS data, and stored privately. Audio is checked by its file signature and never stored.
-- **Markdown** never renders raw HTML; `javascript:` links are removed.
-- **Privacy**: only message text, images and voice recordings go to the AI provider (OpenAI with `store: false`, or Groq). Your name and email are never sent. Free tiers may have different data-use terms; check the provider's policy before sending private content.
-- API keys live only in the backend `.env`; the frontend only sees `VITE_*` variables.
-- Prisma parameterises every query (no SQL injection); errors shown to users never include internals.
+## Security Highlights
 
-## 8. Deployment (documentation only)
+- **Authentication & Sessions**: `bcrypt` (12 rounds), strong password validation, random HTTP-only `SameSite` session cookies stored as SHA-256 hashes, single-use reset tokens, and session revocation on logout/password reset/change.
+- **CSRF & Rate Limiting**: Signed double-submit CSRF tokens (`X-CSRF-Token` + `HMAC`), `helmet`, `express-rate-limit` (`600`/15 min API, `20`/15 min auth, `20`/min per-user AI), and strict Zod validation.
+- **Data at Rest**: Brotli compression + `AES-256-GCM` with per-user DEKs (`encryptedDek`) and record-level AAD (`BYTEA` columns and encrypted local/S3 blobs).
+- **Upload Safety & XSS**: Real pixel decoding via `sharp` (rejects fake extensions, GIFs, animated/corrupted files), audio magic-number verification (`WEBM`, `OGG`, `WAV`, `MP4/M4A`, `MP3`, `FLAC`), and `react-markdown` with `skipHtml` + safe URL protocol filtering.
 
-The recommended setup: **Vercel** (frontend) + **Render or Railway** (backend) + **Neon or Supabase** (PostgreSQL) + **AWS S3** (images).
+---
 
-### Database: Neon or Supabase
-1. Create a project and copy the **connection string** (use the pooled one for the app, and add `?sslmode=require`).
-2. Use it as `DATABASE_URL` on the backend host. Migrations run with `npm run db:deploy`.
-
-### Files: AWS S3
-1. Create a bucket and keep **Block all public access** turned on (the backend streams images to their owners).
-2. Create an IAM user with `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on `arn:aws:s3:::YOUR_BUCKET/*`.
-3. Set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`.
-
-### Backend: Render (or Railway)
-- **Root directory**: the project root. **Build command**: `npm install && npm run build -w backend && npm run db:deploy`
-- **Start command**: `npm start`
-- **Environment**: every variable from `.env.example` with production values, plus `NODE_ENV=production` and `FRONTEND_URL=https://your-app.vercel.app`.
-- Render/Railway provide HTTPS. Long streaming answers work there because the server sends a heartbeat every 15 s.
-
-### Frontend: Vercel
-- **Root directory**: `frontend`. **Build command**: `npm run build`. **Output**: `dist`.
-- **Recommended:** keep cookies same-site by proxying the API. Edit `frontend/vercel.json`, replace `YOUR-BACKEND-HOST` with your Render/Railway URL, and leave `VITE_API_URL` empty. Keep `COOKIE_SAMESITE=lax`.
-- **Alternative:** set `VITE_API_URL=https://your-backend.onrender.com` on Vercel and `COOKIE_SAMESITE=none` on the backend. This requires HTTPS on both, and some browsers block third-party cookies, so the proxy option is more reliable.
-
-### Single server (simplest)
-Run `npm run build`, then `NODE_ENV=production npm start`. The backend also serves `frontend/dist`, so the whole app runs on one port.
-
-## 9. Testing
+## Testing
 
 ```powershell
 npm test
 ```
-- **Backend (19 tests)**: signup/login/logout, CSRF, strong passwords, duplicate emails, forgot/reset flow, per-user ownership on every endpoint, streaming chat + saved history, multi-turn context, edit & resubmit, regenerate/retry, feedback, image validation (fake/corrupted/GIF/oversized), multiple images + follow-ups, private image access, transcription validation, clear history and account deletion with file cleanup, and the "AI not configured" error.
-- **Frontend (5 tests)**: XSS-safe Markdown, code-block copy button, SSE parser, upload checks.
 
-The backend tests never call a real AI API: they swap in a scripted test double (only allowed when `NODE_ENV=test`) to check the app's own streaming and saving logic. Real answers can only be checked with your own API key.
+- **Backend (27 tests across 6 files)**:
+  - `auth.test.ts` (5): CSRF enforcement, signup validation, `bcrypt` hashing, duplicate email blocking, HTTP-only login/logout, password reset lifecycle.
+  - `ai-config.test.ts` (2): `auto` / `groq` / `openai` selection and Chat Completions multimodal message formatting.
+  - `chat.test.ts` (9): `"AI is not configured"` 503 guard, SSE streaming & auto-title, multi-turn context, error/retry, edit & regenerate, feedback, image validation, private encrypted WebP serving, audio transcription validation.
+  - `history.test.ts` (5): encrypted search + cursor pagination, per-user ownership isolation (`404`), clear history cleanup, settings/password update, account deletion cascade.
+  - `encryption.test.ts` (2): Brotli compression ratio, AES-256-GCM tamper/AAD checks, zero plaintext in PostgreSQL or disk storage.
+  - `storage-optimization.test.ts` (4): WebP SHA-256 deduplication & ref-counted deletion, cold chunk archiving & rolling summaries, temporary chat zero-persistence, retention TTL & maintenance pruning.
+- **Frontend (5 tests in `app.test.tsx`)**: XSS-safe Markdown sanitization, code-block copy button, SSE chunk parsing, client image validation, password strength rules.
 
-## 10. Troubleshooting
+*(Backend tests use `RecordingAI`, a `NODE_ENV=test`-only test double, to verify streaming, encryption, and persistence deterministically without calling live OpenAI/Groq endpoints.)*
 
-| Problem | Fix |
-|---|---|
-| `Could not connect to PostgreSQL` | Is the PostgreSQL service running? Is `DATABASE_URL` correct? |
-| `P3014 … shadow database` during `db:migrate` | Give the DB user CREATEDB: `ALTER USER chatbot CREATEDB;` in psql |
-| "AI is not configured" | Put your key in `GROQ_API_KEY` (free) or `OPENAI_API_KEY` in `.env` and restart `npm run dev` |
-| "The AI service is busy or your quota is used up" | Groq free-tier limit reached. Wait a minute (or until tomorrow for the daily limit) |
-| "The configured AI model was not found" | Update `GROQ_CHAT_MODEL` / `GROQ_TRANSCRIBE_MODEL` (or the `OPENAI_*` ones) to a model your account can use |
-| Port 4500 or 5273 already in use | Change `PORT` in `.env` (and the proxy target in `frontend/vite.config.ts`), or close the other app |
-| Microphone does nothing | Allow microphone access for `localhost` in the browser (lock icon in the address bar) |
+---
+
+## Deployment
+
+Recommended architecture: **Vercel** (`frontend/`) + **Render or Railway** (`backend/`) + **Neon or Supabase** (PostgreSQL) + **AWS S3** (`STORAGE_DRIVER=s3`).
+
+- **Single-server option**: Run `npm run build`, then `NODE_ENV=production npm start` — Express serves `frontend/dist` directly on the configured `PORT`.
+- **Proxy option (Vercel)**: Update `frontend/vercel.json` with your backend host so API requests stay same-site with `COOKIE_SAMESITE=lax`.

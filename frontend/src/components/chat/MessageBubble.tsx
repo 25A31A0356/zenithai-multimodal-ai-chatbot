@@ -51,6 +51,7 @@ export function MessageBubble({ message: m, isLast, busy, onRegenerate, onEdit, 
   const [draft, setDraft] = useState(m.content);
   const isUser = m.role === 'USER';
   const temp = m.id.startsWith('temp-');
+  const persisted = !temp && Boolean(m.conversationId);
 
   const copy = async () => {
     if (await copyText(m.content)) {
@@ -120,7 +121,7 @@ export function MessageBubble({ message: m, isLast, busy, onRegenerate, onEdit, 
             </div>
           )
         )}
-        {!editing && !temp && (
+        {!editing && persisted && (
           <div className="flex gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
             <ActionButton label={copied ? 'Copied' : 'Copy'} onClick={copy}>
               {copied ? <Check /> : <Copy />}
@@ -155,12 +156,12 @@ export function MessageBubble({ message: m, isLast, busy, onRegenerate, onEdit, 
             )}
           </div>
         )}
-        {!streaming && !temp && m.content && (
+        {!streaming && m.content && (
           <div className={cn('mt-1 flex gap-0.5 transition-opacity', isLast ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100')}>
             <ActionButton label={copied ? 'Copied' : 'Copy'} onClick={copy}>
               {copied ? <Check /> : <Copy />}
             </ActionButton>
-            {!failed && (
+            {persisted && !failed && (
               <>
                 <ActionButton label="Good response" onClick={() => feedback('LIKE')} active={m.feedback === 'LIKE'}>
                   <ThumbsUp className={cn(m.feedback === 'LIKE' && 'fill-current')} />
@@ -170,7 +171,7 @@ export function MessageBubble({ message: m, isLast, busy, onRegenerate, onEdit, 
                 </ActionButton>
               </>
             )}
-            {!busy && (
+            {persisted && !busy && (
               <ActionButton label="Regenerate" onClick={() => onRegenerate(m.id)}>
                 <RefreshCw />
               </ActionButton>

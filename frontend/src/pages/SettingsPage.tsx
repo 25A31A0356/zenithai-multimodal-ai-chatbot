@@ -210,15 +210,39 @@ function AppearanceCard() {
   );
 }
 
+const RETENTION_OPTIONS: [string, string][] = [
+  ['', 'Keep forever'],
+  ['7', '7 days'],
+  ['30', '30 days'],
+  ['90', '90 days'],
+];
+
 function DangerCard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { logout } = useAuth();
+  const { logout, preferences } = useAuth();
   const [clearOpen, setClearOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [password, setPassword] = useState('');
   const [deleteError, setDeleteError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const setRetention = async (raw: string) => {
+    const retentionDays = raw ? (Number(raw) as 7 | 30 | 90) : null;
+    try {
+      const { preferences: p, deletedConversations } = await userApi.updatePreferences({ retentionDays });
+      qc.setQueryData(ME_KEY, (old: { preferences: Preferences } | null) => (old ? { ...old, preferences: p } : old));
+      if (deletedConversations) {
+        qc.removeQueries({ queryKey: ['conversation'] });
+        await qc.invalidateQueries({ queryKey: ['conversations'] });
+        toast.success(`Retention saved (${deletedConversations} expired conversation${deletedConversations === 1 ? '' : 's'} removed).`);
+      } else {
+        toast.success('Chat retention preference saved.');
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  };
 
   const clearHistory = async () => {
     setBusy(true);
@@ -255,25 +279,43 @@ function DangerCard() {
     <Card className="border-destructive/30">
       <CardHeader>
         <CardTitle>Account & data</CardTitle>
-        <CardDescription>Manage your session and your stored data.</CardDescription>
+        <CardDescription>Manage auto-expiry retention, your session and your stored data.</CardDescription>
       </CardHeader>
-      <CardContent className="flex flex-wrap gap-3">
-        <Button
-          variant="outline"
-          onClick={async () => {
-            await logout();
-            navigate('/login');
-            toast.success('You have been logged out.');
-          }}
-        >
-          <LogOut /> Log out
-        </Button>
-        <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setClearOpen(true)}>
-          <Trash2 /> Clear chat history
-        </Button>
-        <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
-          <Trash2 /> Delete account
-        </Button>
+      <CardContent className="space-y-5">
+        <div className="space-y-1.5">
+          <Label htmlFor="retentionDays">Auto-delete inactive chats after</Label>
+          <select
+            id="retentionDays"
+            value={preferences?.retentionDays ? String(preferences.retentionDays) : ''}
+            onChange={(e) => void setRetention(e.target.value)}
+            className="flex h-10 w-full rounded-lg border border-input bg-background px-3 text-sm sm:w-64"
+          >
+            {RETENTION_OPTIONS.map(([val, label]) => (
+              <option key={val} value={val}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-muted-foreground">Automatically purges older conversations and their encrypted files to keep storage minimal.</p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <Button
+            variant="outline"
+            onClick={async () => {
+              await logout();
+              navigate('/login');
+              toast.success('You have been logged out.');
+            }}
+          >
+            <LogOut /> Log out
+          </Button>
+          <Button variant="outline" className="text-destructive hover:text-destructive" onClick={() => setClearOpen(true)}>
+            <Trash2 /> Clear chat history
+          </Button>
+          <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
+            <Trash2 /> Delete account
+          </Button>
+        </div>
       </CardContent>
 
       <Dialog open={clearOpen} onOpenChange={setClearOpen}>

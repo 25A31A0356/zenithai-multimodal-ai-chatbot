@@ -95,7 +95,7 @@ export default function LandingPage() {
       <footer className="border-t">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 py-8 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <Logo className="text-foreground" />
-          <p className="sm:ml-4">© {new Date().getFullYear()} Zenith AI. Built with React, Express & OpenAI.</p>
+          <p className="sm:ml-4">© {new Date().getFullYear()} Zenith AI. Built with React, Express, PostgreSQL &amp; OpenAI / Groq.</p>
           <nav className="flex gap-4 sm:ml-auto">
             <Link to="/login" className="hover:text-foreground">
               Log in

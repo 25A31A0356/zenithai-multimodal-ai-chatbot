@@ -26,6 +26,17 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required (see .env.example)'),
 
   SESSION_SECRET: z.string().min(16, 'SESSION_SECRET must be at least 16 characters'),
+  CHAT_MASTER_KEY: z
+    .string()
+    .optional()
+    .default('')
+    .refine((v) => {
+      const s = v.trim();
+      if (!s) return true;
+      if (/^[0-9a-f]{64}$/i.test(s)) return true;
+      const b64 = Buffer.from(s, 'base64');
+      return b64.length === 32 && b64.toString('base64').replace(/=+$/, '') === s.replace(/=+$/, '');
+    }, 'CHAT_MASTER_KEY must be 64 hex characters (32 bytes) or 32-byte base64'),
   SESSION_TTL_DAYS: num(30),
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
 
@@ -45,10 +56,14 @@ const schema = z.object({
   AI_CONTEXT_MESSAGES: num(30),
   AI_CONTEXT_IMAGES: num(4),
   AI_AUTO_TITLE: bool(true),
+  CHAT_HOT_MESSAGES: num(20),
+  CHAT_CHUNK_SIZE: num(20),
 
   MAX_IMAGE_MB: num(10),
   MAX_IMAGE_DIMENSION: num(8000),
   MAX_IMAGES_PER_MESSAGE: num(4),
+  IMAGE_MAX_STORED_PX: num(2048),
+  IMAGE_WEBP_QUALITY: num(82),
   MAX_AUDIO_MB: num(25),
 
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
@@ -60,7 +75,7 @@ const schema = z.object({
   SMTP_PORT: num(587),
   SMTP_USER: z.string().optional().default(''),
   SMTP_PASS: z.string().optional().default(''),
-  SMTP_FROM: z.string().default('AI Chatbot <no-reply@example.com>'),
+  SMTP_FROM: z.string().default('Zenith AI <no-reply@example.com>'),
 
   RATE_LIMIT_DISABLED: bool(false),
 });

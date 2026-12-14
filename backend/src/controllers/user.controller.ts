@@ -2,7 +2,9 @@ import type { Request, Response } from 'express';
 import { prisma } from '../config/prisma';
 import { parse } from '../middleware/validate';
 import { clearSessionCookie, hashPassword, publicUser, verifyPassword } from '../services/auth.service';
+import { pruneUserExpiredConversations } from '../services/maintenance.service';
 import { storage } from '../services/storage.service';
+import { evictUserDek } from '../services/vault.service';
 import { AppError } from '../utils/errors';
 import {
   changePasswordSchema,
@@ -41,7 +43,14 @@ export async function updatePreferences(req: Request, res: Response) {
     create: { userId: req.user!.id, ...data },
     update: data,
   });
-  res.json({ preferences: { theme: prefs.theme, voiceLanguage: prefs.voiceLanguage } });
+  let deletedConversations = 0;
+  if (prefs.retentionDays && prefs.retentionDays > 0) {
+    deletedConversations = await pruneUserExpiredConversations(req.user!.id, prefs.retentionDays);
+  }
+  res.json({
+    preferences: { theme: prefs.theme, voiceLanguage: prefs.voiceLanguage, retentionDays: prefs.retentionDays },
+    deletedConversations,
+  });
 }
 
 /** Deletes the account, all its data (DB cascades) and all stored files. */
@@ -51,9 +60,15 @@ export async function deleteAccount(req: Request, res: Response) {
   if (!(await verifyPassword(password, user.passwordHash))) {
     throw new AppError(400, 'Password is incorrect. Your account was not deleted.', 'INVALID_PASSWORD');
   }
-  const files = await prisma.attachment.findMany({ where: { userId: user.id }, select: { storageKey: true } });
+  const [files, chunks] = await Promise.all([
+    prisma.attachment.findMany({ where: { userId: user.id }, select: { storageKey: true } }),
+    prisma.conversationChunk.findMany({ where: { conversation: { userId: user.id } }, select: { storageKey: true } }),
+  ]);
   await prisma.user.delete({ where: { id: user.id } });
-  await storage.removeMany(files.map((f) => f.storageKey)).catch((e) => console.error('[storage] cleanup failed', e));
+  evictUserDek(user.id);
+  await storage
+    .removeMany([...new Set([...files.map((f) => f.storageKey), ...chunks.map((c) => c.storageKey)])])
+    .catch((e) => console.error('[storage] cleanup failed', e));
   clearSessionCookie(res);
   res.json({ message: 'Your account and all its data have been deleted.' });
 }

@@ -42,6 +42,38 @@ export const imageQuestionSchema = z.object({
   messageType: messageTypeSchema,
 });
 
+const temporaryTurnSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().max(20_000).default(''),
+  images: z
+    .array(z.string().max(4_000_000).refine((s) => /^data:image\/(jpeg|webp|png);base64,/i.test(s), 'Invalid image payload.'))
+    .max(4)
+    .optional(),
+});
+
+export const temporaryChatSchema = z.object({
+  history: z.array(temporaryTurnSchema).max(60).default([]),
+  content: content.min(1, 'Message cannot be empty.'),
+  messageType: messageTypeSchema,
+});
+
+export const temporaryImageQuestionSchema = z.object({
+  history: z
+    .string()
+    .optional()
+    .transform((raw, ctx) => {
+      if (!raw) return [];
+      try {
+        return z.array(temporaryTurnSchema).max(60).parse(JSON.parse(raw));
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'Invalid conversation history.' });
+        return z.NEVER;
+      }
+    }),
+  question: content.default(''),
+  messageType: messageTypeSchema,
+});
+
 export const feedbackSchema = z.object({
   rating: z.enum(['LIKE', 'DISLIKE']).nullable(),
   comment: z.string().trim().max(1000).optional(),

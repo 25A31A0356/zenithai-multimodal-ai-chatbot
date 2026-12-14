@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useOutletContext, useParams } from 'react-router-dom';
+import { Link, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ArrowDown, ImagePlus, Loader2, Menu, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, EyeOff, ImagePlus, Loader2, Menu, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Composer } from '@/components/chat/Composer';
 import { MessageBubble } from '@/components/chat/MessageBubble';
@@ -19,9 +19,11 @@ const DEFAULT_LIMITS = { maxImageMb: 10, maxImagesPerMessage: 4 };
 
 export default function ChatPage() {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const temporary = !id && searchParams.get('temp') === '1';
   const { openSidebar } = useOutletContext<AppOutletContext>();
   const { user, preferences } = useAuth();
-  const chat = useChat(id);
+  const chat = useChat(id, temporary);
   const status = useQuery({ queryKey: ['ai-status'], queryFn: aiApi.status, staleTime: 60_000 });
   const limits = status.data?.limits ?? DEFAULT_LIMITS;
 
@@ -98,7 +100,7 @@ export default function ChatPage() {
     setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
   };
 
-  const title = id ? (chat.conversation?.title ?? 'Conversation') : 'New chat';
+  const title = id ? (chat.conversation?.title ?? 'Conversation') : temporary ? 'Temporary chat' : 'New chat';
   const empty = !id && chat.messages.length === 0;
   const aiMissing = status.data && !status.data.configured;
 
@@ -128,15 +130,37 @@ export default function ChatPage() {
           <Menu />
         </Button>
         <h2 className="truncate text-sm font-medium">{title}</h2>
-        {status.data && (
-          <span
-            className={`ml-auto hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs sm:inline-flex ${status.data.configured ? 'text-muted-foreground' : 'border-amber-500/40 text-amber-600 dark:text-amber-400'}`}
-            title={status.data.configured ? `Chat model: ${status.data.chatModel}` : 'Set OPENAI_API_KEY to enable AI'}
-          >
-            <span className={`size-1.5 rounded-full ${status.data.configured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-            {status.data.configured ? status.data.chatModel : 'AI not configured'}
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {!id && (
+            <Button
+              variant={temporary ? 'secondary' : 'ghost'}
+              size="sm"
+              disabled={chat.streaming}
+              onClick={() => {
+                if (temporary) {
+                  searchParams.delete('temp');
+                  setSearchParams(searchParams, { replace: true });
+                } else {
+                  setSearchParams({ temp: '1' }, { replace: true });
+                }
+              }}
+              title={temporary ? 'Switch to saved chat' : 'Start a temporary chat (not saved in DB)'}
+              className={temporary ? 'border border-primary/30 bg-primary/10 text-primary hover:bg-primary/15' : 'text-muted-foreground'}
+            >
+              <EyeOff className="size-4" />
+              <span className="hidden sm:inline">{temporary ? 'Temporary (not saved)' : 'Temporary'}</span>
+            </Button>
+          )}
+          {status.data && (
+            <span
+              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs sm:inline-flex ${status.data.configured ? 'text-muted-foreground' : 'border-amber-500/40 text-amber-600 dark:text-amber-400'}`}
+              title={status.data.configured ? `Chat model: ${status.data.chatModel}` : 'Set OPENAI_API_KEY to enable AI'}
+            >
+              <span className={`size-1.5 rounded-full ${status.data.configured ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+              {status.data.configured ? status.data.chatModel : 'AI not configured'}
+            </span>
+          )}
+        </div>
       </header>
 
       <div ref={scrollRef} onScroll={onScroll} className="scrollbar-thin flex-1 overflow-y-auto">
@@ -155,6 +179,7 @@ export default function ChatPage() {
         ) : empty ? (
           <WelcomeScreen
             name={user?.fullName}
+            temporary={temporary}
             onPick={(prompt, needsImage) => {
               setText(prompt);
               setFromVoice(false);

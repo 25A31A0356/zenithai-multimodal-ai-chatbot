@@ -49,6 +49,8 @@ router.post('/messages/:id/regenerate', aiLimiter, messages.regenerate);
 router.get('/ai/status', ai.aiStatus);
 router.post('/ai/chat', aiLimiter, ai.chat);
 router.post('/ai/image-question', aiLimiter, imageUpload, ai.imageQuestion);
+router.post('/ai/temporary-chat', aiLimiter, ai.temporaryChat);
+router.post('/ai/temporary-image-question', aiLimiter, imageUpload, ai.temporaryImageQuestion);
 router.post('/ai/transcribe', aiLimiter, audioUpload, ai.transcribe);
 
 // ---------- Private files ----------

@@ -21,7 +21,7 @@ export async function sendPasswordResetEmail(to: string, name: string, link: str
     testOutbox.push({ to, link });
     return;
   }
-  const subject = 'Reset your AI Chatbot password';
+  const subject = 'Reset your Zenith AI password';
   const text = `Hi ${name},\n\nUse this link to reset your password (valid for 30 minutes):\n${link}\n\nIf you didn't ask for this, you can ignore this email.`;
   if (!transporter) {
     console.log(`\n[email:console] To: ${to}\n[email:console] Subject: ${subject}\n[email:console] Reset link: ${link}\n`);

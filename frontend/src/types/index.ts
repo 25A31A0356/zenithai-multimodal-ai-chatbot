@@ -10,6 +10,7 @@ export interface User {
 export interface Preferences {
   theme: Theme;
   voiceLanguage: string;
+  retentionDays: number | null;
 }
 
 export interface ConversationSummary {
@@ -47,6 +48,8 @@ export interface Message {
   feedback: 'LIKE' | 'DISLIKE' | null;
   /** client-only: local object URLs for images still uploading */
   localPreviews?: string[];
+  /** client-only: compact JPEG data URLs kept in RAM during temporary chats */
+  tempImages?: string[];
 }
 
 export interface AIStatus {

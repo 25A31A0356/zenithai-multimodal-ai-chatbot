@@ -101,7 +101,7 @@ describe('settings', () => {
     await c.agent.patch('/api/users/me/preferences').set('X-CSRF-Token', c.csrf).send({ theme: 'PURPLE' }).expect(400);
     const me = await c.agent.get('/api/auth/me').expect(200);
     expect(me.body.user.fullName).toBe('New Name');
-    expect(me.body.preferences).toEqual({ theme: 'DARK', voiceLanguage: 'te' });
+    expect(me.body.preferences).toEqual({ theme: 'DARK', voiceLanguage: 'te', retentionDays: null });
 
     const NEW = 'An0ther!Pass';
     const wrong = await c.agent.patch('/api/users/me/password').set('X-CSRF-Token', c.csrf).send({ currentPassword: 'nope', newPassword: NEW, confirmPassword: NEW });

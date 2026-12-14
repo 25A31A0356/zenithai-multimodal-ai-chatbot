@@ -44,6 +44,10 @@ export async function me(req: Request, res: Response) {
   const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user.id }, include: { preferences: true } });
   res.json({
     user: auth.publicUser(user),
-    preferences: { theme: user.preferences?.theme ?? 'SYSTEM', voiceLanguage: user.preferences?.voiceLanguage ?? '' },
+    preferences: {
+      theme: user.preferences?.theme ?? 'SYSTEM',
+      voiceLanguage: user.preferences?.voiceLanguage ?? '',
+      retentionDays: user.preferences?.retentionDays ?? null,
+    },
   });
 }

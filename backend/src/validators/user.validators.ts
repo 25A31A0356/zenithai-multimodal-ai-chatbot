@@ -19,8 +19,9 @@ export const preferencesSchema = z
       .trim()
       .regex(/^([a-z]{2,3})?$/i, 'Invalid language code.')
       .optional(),
+    retentionDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.null()]).optional(),
   })
-  .refine((d) => d.theme !== undefined || d.voiceLanguage !== undefined, 'Nothing to update.');
+  .refine((d) => d.theme !== undefined || d.voiceLanguage !== undefined || d.retentionDays !== undefined, 'Nothing to update.');
 
 export const deleteAccountSchema = z.object({
   password: z.string().min(1, 'Please enter your password to confirm.').max(128),

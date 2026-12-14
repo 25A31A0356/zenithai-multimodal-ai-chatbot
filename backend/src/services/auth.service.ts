@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Response } from 'express';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../config/prisma';
@@ -5,6 +6,7 @@ import { env, isProd } from '../config/env';
 import { randomToken, sha256 } from '../utils/crypto';
 import { AppError, badRequest, conflict } from '../utils/errors';
 import { sendPasswordResetEmail } from './email.service';
+import { createWrappedDek } from './vault.service';
 
 export const SESSION_COOKIE = 'sid';
 const BCRYPT_ROUNDS = 12;
@@ -39,12 +41,16 @@ export async function signup(input: { fullName: string; email: string; password:
   const existing = await prisma.user.findUnique({ where: { email: input.email } });
   if (existing) throw conflict('An account with this email already exists. Try logging in instead.');
   const passwordHash = await hashPassword(input.password);
+  const id = crypto.randomUUID();
+  const { encryptedDek } = createWrappedDek(id);
   try {
     return await prisma.user.create({
       data: {
+        id,
         email: input.email,
         fullName: input.fullName,
         passwordHash,
+        encryptedDek,
         preferences: { create: {} },
       },
     });

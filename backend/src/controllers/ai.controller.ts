@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { aiSettings, env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { parse } from '../middleware/validate';
-import { getAI, toSafeAIError } from '../services/ai.service';
+import { getAI, toSafeAIError, type ChatTurn } from '../services/ai.service';
 import { validateAudio } from '../services/audio.service';
 import {
   createUserMessage,
@@ -10,11 +10,17 @@ import {
   getOwnedConversation,
   resolveConversation,
   streamAssistantReply,
+  streamTemporaryReply,
 } from '../services/chat.service';
-import { storeImages } from '../services/image.service';
-import { storage } from '../services/storage.service';
+import { bufferAsVisionDataUrl, removeUnreferencedAttachmentKeys, storeImages, validateImage } from '../services/image.service';
 import { badRequest } from '../utils/errors';
-import { chatSchema, imageQuestionSchema, transcribeSchema } from '../validators/chat.validators';
+import {
+  chatSchema,
+  imageQuestionSchema,
+  temporaryChatSchema,
+  temporaryImageQuestionSchema,
+  transcribeSchema,
+} from '../validators/chat.validators';
 
 /** POST /api/ai/chat — text message (or edit & resubmit), streamed reply (SSE). */
 export async function chat(req: Request, res: Response) {
@@ -35,7 +41,7 @@ export async function chat(req: Request, res: Response) {
   }
 
   const { conversation, isNew } = await resolveConversation(userId, body.conversationId, body.content);
-  const userMessage = await createUserMessage(conversation.id, body.content, body.messageType);
+  const userMessage = await createUserMessage(userId, conversation.id, body.content, body.messageType);
   await streamAssistantReply(req, res, ai, { userId, conversationId: conversation.id, isNewConversation: isNew, userMessage });
 }
 
@@ -54,6 +60,7 @@ export async function imageQuestion(req: Request, res: Response) {
   try {
     const { conversation, isNew } = await resolveConversation(userId, body.conversationId, body.question);
     const userMessage = await createUserMessage(
+      userId,
       conversation.id,
       body.question,
       'IMAGE',
@@ -65,10 +72,72 @@ export async function imageQuestion(req: Request, res: Response) {
     const orphans = await prisma.attachment.findMany({ where: { id: { in: attachments.map((a) => a.id) }, messageId: null } });
     if (orphans.length) {
       await prisma.attachment.deleteMany({ where: { id: { in: orphans.map((o) => o.id) } } });
-      await storage.removeMany(orphans.map((o) => o.storageKey)).catch(() => undefined);
+      await removeUnreferencedAttachmentKeys(orphans.map((o) => o.storageKey));
     }
     throw e;
   }
+}
+
+function buildTemporaryTurns(
+  history: { role: 'user' | 'assistant'; text: string; images?: string[] }[],
+  nextText: string,
+  messageType: 'TEXT' | 'VOICE_TRANSCRIPT',
+  nextImages: string[] = [],
+): ChatTurn[] {
+  const combined: ChatTurn[] = [
+    ...history.slice(-(env.AI_CONTEXT_MESSAGES - 1)).map((t) => ({
+      role: t.role,
+      text: t.text,
+      images: t.images,
+    })),
+    {
+      role: 'user',
+      text: messageType === 'VOICE_TRANSCRIPT' ? `(voice message) ${nextText}` : nextText || 'Please describe and analyze this image.',
+      images: nextImages,
+    },
+  ];
+
+  // Keep only the newest AI_CONTEXT_IMAGES images across the temporary session
+  let budget = env.AI_CONTEXT_IMAGES;
+  for (let i = combined.length - 1; i >= 0; i--) {
+    const imgs = combined[i].images ?? [];
+    if (!imgs.length) continue;
+    if (budget <= 0) {
+      combined[i] = { role: combined[i].role, text: combined[i].text };
+    } else if (imgs.length > budget) {
+      combined[i] = { role: combined[i].role, text: combined[i].text, images: imgs.slice(-budget) };
+      budget = 0;
+    } else {
+      budget -= imgs.length;
+    }
+  }
+  while (combined.length && combined[0].role === 'assistant') combined.shift();
+  return combined;
+}
+
+/** POST /api/ai/temporary-chat — ephemeral SSE stream with zero DB persistence. */
+export async function temporaryChat(req: Request, res: Response) {
+  const body = parse(temporaryChatSchema, req.body);
+  const ai = getAI();
+  const turns = buildTemporaryTurns(body.history, body.content, body.messageType);
+  await streamTemporaryReply(req, res, ai, turns);
+}
+
+/** POST /api/ai/temporary-image-question — ephemeral multipart image question, zero DB/disk writes. */
+export async function temporaryImageQuestion(req: Request, res: Response) {
+  const body = parse(temporaryImageQuestionSchema, req.body ?? {});
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (!files.length) throw badRequest('Please attach at least one image (JPG, PNG or WEBP).');
+  if (files.length > env.MAX_IMAGES_PER_MESSAGE) throw badRequest(`You can attach up to ${env.MAX_IMAGES_PER_MESSAGE} images.`);
+  const ai = getAI();
+
+  const tempImages: string[] = [];
+  for (const f of files) {
+    const validated = await validateImage(f);
+    tempImages.push(await bufferAsVisionDataUrl(validated.buffer, 1024, 80));
+  }
+  const turns = buildTemporaryTurns(body.history, body.question, body.messageType, tempImages);
+  await streamTemporaryReply(req, res, ai, turns, tempImages);
 }
 
 /** POST /api/ai/transcribe — multipart: audio (+ language). Returns text; never sends it as a message. */

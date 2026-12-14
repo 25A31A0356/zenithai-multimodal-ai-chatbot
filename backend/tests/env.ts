@@ -17,4 +17,5 @@ process.env.RATE_LIMIT_DISABLED = 'true';
 process.env.STORAGE_DRIVER = 'local';
 process.env.LOCAL_STORAGE_DIR = path.join(os.tmpdir(), `chatbot-test-storage-${process.pid}`);
 process.env.SESSION_SECRET ||= 'test-secret-test-secret-test-secret';
+process.env.CHAT_MASTER_KEY ||= '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 

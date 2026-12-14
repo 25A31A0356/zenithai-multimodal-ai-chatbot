@@ -1,6 +1,7 @@
 import { aiConfigured, aiSettings, env } from './config/env';
 import { prisma } from './config/prisma';
 import { createApp } from './app';
+import { startMaintenanceScheduler, stopMaintenanceScheduler } from './services/maintenance.service';
 
 async function main() {
   try {
@@ -12,6 +13,7 @@ async function main() {
   }
 
   const app = createApp();
+  startMaintenanceScheduler();
   const server = app.listen(env.PORT, () => {
     console.log(`\n✔ API running on http://localhost:${env.PORT}`);
     console.log(`  Frontend expected at ${env.FRONTEND_URL}`);
@@ -25,6 +27,7 @@ async function main() {
   });
 
   const shutdown = () => {
+    stopMaintenanceScheduler();
     server.close(() => prisma.$disconnect().finally(() => process.exit(0)));
     setTimeout(() => process.exit(0), 5000).unref();
   };

@@ -43,6 +43,7 @@ model User {
   email        String   @unique @db.VarChar(254)
   fullName     String   @db.VarChar(100)
   passwordHash String
+  encryptedDek Bytes?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -61,6 +62,8 @@ model UserPreferences {
   theme     Theme    @default(SYSTEM)
   // BCP-47 / ISO-639-1 hint for speech-to-text ("" = auto-detect)
   voiceLanguage String @default("") @db.VarChar(10)
+  // Auto-delete conversations inactive longer than N days (null = keep forever)
+  retentionDays Int?
   updatedAt DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -100,32 +103,52 @@ model PasswordResetToken {
 }
 
 model Conversation {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
-  title     String   @default("New chat") @db.VarChar(120)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @db.Uuid
+  titleEncrypted     Bytes
+  summaryEncrypted   Bytes?
+  summarizedUntilPos Int      @default(-1)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user     User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages Message[]
+  chunks   ConversationChunk[]
 
-  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, updatedAt(sort: Desc), id(sort: Desc)])
   @@map("conversations")
 }
 
+model ConversationChunk {
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @db.Uuid
+  startPos       Int
+  endPos         Int
+  messageCount   Int
+  storageKey     String   @unique @db.VarChar(300)
+  createdAt      DateTime @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  attachments  Attachment[]
+
+  @@unique([conversationId, startPos])
+  @@index([conversationId, endPos])
+  @@map("conversation_chunks")
+}
+
 model Message {
-  id             String        @id @default(uuid()) @db.Uuid
-  conversationId String        @db.Uuid
-  role           MessageRole
-  messageType    MessageType   @default(TEXT)
-  content        String        @db.Text
-  status         MessageStatus @default(COMPLETE)
-  errorMessage   String?       @db.VarChar(500)
-  model          String?       @db.VarChar(100)
+  id               String        @id @default(uuid()) @db.Uuid
+  conversationId   String        @db.Uuid
+  role             MessageRole
+  messageType      MessageType   @default(TEXT)
+  contentEncrypted Bytes
+  status           MessageStatus @default(COMPLETE)
+  errorEncrypted   Bytes?
+  model            String?       @db.VarChar(100)
   // 0-based order inside the conversation
-  position       Int
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  position         Int
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   conversation Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   attachments  Attachment[]
@@ -137,34 +160,41 @@ model Message {
 }
 
 model Attachment {
-  id           String   @id @default(uuid()) @db.Uuid
-  userId       String   @db.Uuid
-  messageId    String?  @db.Uuid
-  // Private object key ("local" folder or S3); never a public URL
-  storageKey   String   @unique @db.VarChar(300)
-  mimeType     String   @db.VarChar(50)
-  sizeBytes    Int
-  width        Int
-  height       Int
-  originalName String   @db.VarChar(255)
-  createdAt    DateTime @default(now())
+  id                    String   @id @default(uuid()) @db.Uuid
+  userId                String   @db.Uuid
+  messageId             String?  @db.Uuid
+  chunkId               String?  @db.Uuid
+  archivedMessageId     String?  @db.Uuid
+  // Private object key ("local" folder or S3); deduplicated per user via contentHash
+  storageKey            String   @db.VarChar(300)
+  contentHash           String?  @db.Char(64)
+  mimeType              String   @db.VarChar(50)
+  sizeBytes             Int
+  width                 Int
+  height                Int
+  originalNameEncrypted Bytes
+  createdAt             DateTime @default(now())
 
-  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  message Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  message Message?           @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  chunk   ConversationChunk? @relation(fields: [chunkId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([messageId])
+  @@index([chunkId])
+  @@index([storageKey])
+  @@index([userId, contentHash])
   @@map("attachments")
 }
 
 model MessageFeedback {
-  id        String         @id @default(uuid()) @db.Uuid
-  messageId String         @db.Uuid
-  userId    String         @db.Uuid
-  rating    FeedbackRating
-  comment   String?        @db.VarChar(1000)
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  id               String         @id @default(uuid()) @db.Uuid
+  messageId        String         @db.Uuid
+  userId           String         @db.Uuid
+  rating           FeedbackRating
+  commentEncrypted Bytes?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 
   message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
